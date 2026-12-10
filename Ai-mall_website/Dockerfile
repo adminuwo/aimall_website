@@ -1,5 +1,5 @@
 # --- STAGE 1: Build Frontend Assets ---
-FROM node:18-alpine AS frontend-builder
+FROM node:20-alpine AS frontend-builder
 WORKDIR /app/ai-mall_frontend
 COPY ai-mall_frontend/package*.json ./
 RUN npm install
@@ -7,13 +7,13 @@ COPY ai-mall_frontend ./
 RUN npm run build
 
 # --- STAGE 2: Prepare Backend Dependencies ---
-FROM node:18-alpine AS backend-deps
+FROM node:20-alpine AS backend-deps
 WORKDIR /app/ai-mall_backend
 COPY ai-mall_backend/package*.json ./
 RUN npm install --omit=dev
 
 # --- STAGE 3: Final Unified Production Container ---
-FROM node:18-alpine AS production
+FROM node:20-alpine AS production
 WORKDIR /app/ai-mall_backend
 
 # Copy backend dependencies and source code
