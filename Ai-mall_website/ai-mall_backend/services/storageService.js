@@ -47,7 +47,7 @@ async function storeFile(localPath, filename) {
 
     if (client) {
         try {
-            await client.createIfNotExists({ access: 'blob' });
+            await client.createIfNotExists();
             const safeName = (filename || path.basename(localPath)).replace(/[^a-zA-Z0-9._-]/g, '_');
             const blobName = `documents/${Date.now()}_${safeName}`;
             const blockBlobClient = client.getBlockBlobClient(blobName);
