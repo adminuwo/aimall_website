@@ -155,7 +155,7 @@ body {
     font-family: var(--font-body);
     background-color: var(--clr-bg);
     color: var(--clr-text-primary);
-    overflow-x: hidden;
+    overflow-x: clip;
     line-height: 1.6;
 }
 
@@ -2875,8 +2875,8 @@ footer {
 .product-cards-stack {
     display: flex;
     flex-direction: column;
-    gap: 100px;
-    padding-bottom: 100px;
+    gap: 80px;
+    padding-bottom: 120px;
 }
 
 .stack-card {
@@ -2886,10 +2886,20 @@ footer {
     padding: 80px;
     border-radius: 48px;
     position: sticky;
-    top: 100px;
+    top: 96px;
     transition: transform 0.6s cubic-bezier(0.23, 1, 0.32, 1), opacity 0.6s ease;
-    background: rgba(255, 255, 255, 0.75);
+    background: rgba(255, 255, 255, 0.96);
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.08);
+    will-change: transform, opacity;
 }
+
+.stack-card:nth-child(1) { top: 96px;  z-index: 1; }
+.stack-card:nth-child(2) { top: 112px; z-index: 2; }
+.stack-card:nth-child(3) { top: 128px; z-index: 3; }
+.stack-card:nth-child(4) { top: 144px; z-index: 4; }
+.stack-card:nth-child(5) { top: 160px; z-index: 5; }
+.stack-card:nth-child(6) { top: 176px; z-index: 6; }
+.stack-card:nth-child(7) { top: 192px; z-index: 7; }
 
 .card-left {
     flex: 0 0 240px;
@@ -13071,7 +13081,7 @@ body.pillar-modal-open #header {
 /* ── 0. Prevent horizontal scroll globally ─────────────────── */
 html,
 body {
-    overflow-x: hidden !important;
+    overflow-x: clip !important;
     max-width: 100vw;
 }
 
