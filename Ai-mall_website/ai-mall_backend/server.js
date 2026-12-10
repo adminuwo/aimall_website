@@ -8,7 +8,7 @@ const mongoose   = require('mongoose');
 const path       = require('path');
 const fs         = require('fs');
 
-const { aiInstance, modelName } = require('./config/vertex');
+const { aiProvider, openaiClient, aiInstance, modelName } = require('./config/vertex');
 
 // ── Routes ──────────────────────────────────────────────────────────────────
 const authRoutes      = require('./routes/authRoutes');
@@ -23,8 +23,8 @@ app.get('/api/status', (req, res) => {
     res.send(`
         <div style="font-family:sans-serif; text-align:center; padding-top:100px;">
             <h1 style="color:#00a2ff;">✅ AI-Mall™ Backend is LIVE</h1>
-            <p style="color:#666;">Core Engine: <b>Gemini 2.5 Flash</b></p>
-            <p style="color:#999;">Status: Operational | Environment: Cloud Run</p>
+            <p style="color:#666;">Core Engine: <b>${modelName} (${aiProvider || 'unconfigured'})</b></p>
+            <p style="color:#999;">Status: Operational | Environment: Azure Container Apps</p>
         </div>
     `);
 });
@@ -126,31 +126,57 @@ app.use('/api/webhooks',   webhookRoutes);
 app.post('/api/chat', async (req, res) => {
     try {
         const { message, history } = req.body;
-        if (!aiInstance) return res.status(500).json({ error: 'AI not initialized' });
+        if (!openaiClient && !aiInstance) return res.status(500).json({ error: 'AI not initialized' });
 
-        const cleanHistory = (history || []).map(h => ({
-            role: h.role === 'model' ? 'model' : 'user',
-            parts: [{ text: h.parts ? (h.parts[0].text || "") : (h.text || "") }]
-        }));
-
-        // SSE headers for Cloud Run compatibility
+        // SSE headers
         res.setHeader('Content-Type', 'text/event-stream');
         res.setHeader('Cache-Control', 'no-cache, no-transform');
         res.setHeader('Connection', 'keep-alive');
         res.setHeader('X-Accel-Buffering', 'no');
         res.flushHeaders();
 
-        const result = await aiInstance.models.generateContentStream({
-            model: modelName,
-            contents: [...cleanHistory, { role: 'user', parts: [{ text: message }] }]
-        });
-
         let fullText = "";
-        for await (const chunk of result.stream) {
-            const chunkText = chunk.text();
-            fullText += chunkText;
-            res.write(`data: ${JSON.stringify({ type: 'chunk', text: chunkText })}\n\n`);
+
+        if (aiProvider === 'openai' && openaiClient) {
+            const messages = (history || []).map(h => ({
+                role: (h.role === 'model' || h.role === 'assistant') ? 'assistant' : 'user',
+                content: h.parts ? (h.parts[0].text || "") : (h.text || h.content || "")
+            })).filter(m => m.content);
+            messages.push({ role: 'user', content: message });
+
+            const stream = await openaiClient.chat.completions.create({
+                model: modelName,
+                messages,
+                stream: true
+            });
+
+            for await (const chunk of stream) {
+                const chunkText = chunk.choices?.[0]?.delta?.content || '';
+                if (chunkText) {
+                    fullText += chunkText;
+                    res.write(`data: ${JSON.stringify({ type: 'chunk', text: chunkText })}\n\n`);
+                }
+            }
+        } else {
+            const cleanHistory = (history || []).map(h => ({
+                role: h.role === 'model' ? 'model' : 'user',
+                parts: [{ text: h.parts ? (h.parts[0].text || "") : (h.text || "") }]
+            }));
+
+            const result = await aiInstance.models.generateContentStream({
+                model: modelName,
+                contents: [...cleanHistory, { role: 'user', parts: [{ text: message }] }]
+            });
+
+            for await (const chunk of result) {
+                const chunkText = chunk.text || '';
+                if (chunkText) {
+                    fullText += chunkText;
+                    res.write(`data: ${JSON.stringify({ type: 'chunk', text: chunkText })}\n\n`);
+                }
+            }
         }
+
         res.write(`data: ${JSON.stringify({ type: 'done', fullText })}\n\n`);
         res.end();
     } catch (err) {

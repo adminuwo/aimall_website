@@ -1,54 +1,66 @@
 /**
  * Storage Service
- * Saves uploaded files to local disk (default) or Google Cloud Storage (if configured)
+ * Saves uploaded files to Azure Blob Storage (if configured) or local disk fallback
  */
 
 const fs   = require('fs');
 const path = require('path');
+const { BlobServiceClient } = require('@azure/storage-blob');
 
 const UPLOAD_DIR = path.join(__dirname, '../uploads');
 
 // Ensure upload dir exists
 if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
-// ── GCS client (optional) ──────────────────────────────────────────────────
-let storageClient = null;
-function getGCSClient() {
-    if (storageClient) return storageClient;
-    const { Storage } = require('@google-cloud/storage');
-    const keyFile = path.join(__dirname, '../google_cloud_credentials.json');
-    const opts = fs.existsSync(keyFile) ? { keyFilename: keyFile } : {};
-    storageClient = new Storage({ projectId: process.env.GCP_PROJECT_ID, ...opts });
-    return storageClient;
+let containerClient = null;
+function getAzureContainerClient() {
+    if (containerClient) return containerClient;
+    const connStr = process.env.AZURE_STORAGE_CONNECTION_STRING;
+    const containerName = process.env.AZURE_STORAGE_CONTAINER_NAME || 'documents';
+    if (!connStr) return null;
+
+    const blobServiceClient = BlobServiceClient.fromConnectionString(connStr);
+    containerClient = blobServiceClient.getContainerClient(containerName);
+    return containerClient;
+}
+
+function getContentType(filename) {
+    const ext = path.extname(filename || '').toLowerCase();
+    const map = {
+        '.pdf': 'application/pdf',
+        '.txt': 'text/plain',
+        '.md': 'text/markdown',
+        '.csv': 'text/csv',
+        '.json': 'application/json',
+        '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        '.doc': 'application/msword'
+    };
+    return map[ext] || 'application/octet-stream';
 }
 
 /**
- * Upload file to GCS or return local path
+ * Upload file to Azure Blob Storage or return local path
  * Returns { url, storageType }
  */
 async function storeFile(localPath, filename) {
-    const BUCKET = process.env.GCS_BUCKET_NAME;
+    const client = getAzureContainerClient();
 
-    if (BUCKET) {
+    if (client) {
         try {
-            const storage = getGCSClient();
-            const bucket  = storage.bucket(BUCKET);
-            const destPath = `documents/${Date.now()}_${filename}`;
-            
-            console.log(`📤  Uploading to bucket: ${BUCKET}...`);
-            await bucket.upload(localPath, {
-                destination: destPath,
-                resumable: false,
-                metadata: { cacheControl: 'public, max-age=31536000' }
+            await client.createIfNotExists({ access: 'blob' });
+            const safeName = (filename || path.basename(localPath)).replace(/[^a-zA-Z0-9._-]/g, '_');
+            const blobName = `documents/${Date.now()}_${safeName}`;
+            const blockBlobClient = client.getBlockBlobClient(blobName);
+
+            console.log(`📤 Uploading to Azure Blob Storage: ${blobName}...`);
+            await blockBlobClient.uploadFile(localPath, {
+                blobHTTPHeaders: { blobContentType: getContentType(safeName) }
             });
 
-            // Get Public URL (Signed URLs require a service account JSON, standard ADC doesn't support them)
-            const url = `https://storage.googleapis.com/${BUCKET}/${destPath}`;
-
-            console.log(`✅  Bucket upload successful: ${destPath}`);
-            return { url, storageType: 'gcs' };
+            console.log(`✅ Azure Blob upload successful: ${blockBlobClient.url}`);
+            return { url: blockBlobClient.url, storageType: 'azure_blob' };
         } catch (e) {
-            console.warn(`⚠️ GCS Bucket upload failed (${e.message}). Falling back to local storage.`);
+            console.warn(`⚠️ Azure Blob upload failed (${e.message}). Falling back to local storage.`);
             const url = `/uploads/${path.basename(localPath)}`;
             return { url, storageType: 'local' };
         }
@@ -60,7 +72,7 @@ async function storeFile(localPath, filename) {
 }
 
 /**
- * Delete file from local disk (GCS deletion handled separately)
+ * Delete file from local disk
  */
 function deleteLocalFile(filePath) {
     try {
